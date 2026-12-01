@@ -16,10 +16,8 @@ SOURCES = {
     'esri.csv': 'https://www.esri.cao.go.jp/jp/sna/data/data_list/sokuhou/files/2026/qe263/tables/gaku-jk2631.csv',
 }
 BASE = '2026Q1'
-# MHLW Monthly Labour Survey via JILPT, total actual hours per regular employee.
-HOURS = (128.3, 129.4, 133.4)
 FIELDS = ['Date','Money_Stock','Expected_Inflation_QoQ_pct','Real_Investment',
-          'Real_Consumption','Labor_Fraction']
+          'Hours_Worked','Cash_Earnings_Yen','Employees','Household_Consumption_Yen']
 
 
 def build(folder, master, eta, available):
@@ -71,19 +69,20 @@ def build(folder, master, eta, available):
         year = m[1] or year
         q = f'{year}Q{(int(m[2])-1)//3+1}'
         if q in extra:
-            for field,col in [('Real_Investment','Private Non-Resi.Investment'),
-                              ('Real_Consumption','Consumption ofHouseholds')]:
+            for field,col in [('Real_Investment','Private Non-Resi.Investment')]:
                 extra[q][field] = float(r[headers.index(col)].replace(',',''))
             if q==BASE and abs(float(rows[q]['Real_GDP'])-
                     float(r[headers.index('GDP(Expenditure Approach)')].replace(',','')))>1:
                 raise ValueError('Reference GDP units/vintage differ from ESRI; check scaling.')
-    extra[BASE]['Labor_Fraction'] = sum(HOURS)/(90*available)
+    labor_path = Path(__file__).resolve().parent/'sources'/'chi_quarterly.csv'
+    for q, data in load(labor_path).items():
+        if q in extra:
+            extra[q].update(data)
     merged = {q:{**r, **{k:str(v) for k,v in extra[q].items()}} for q,r in rows.items()}
-    out = estimate(merged,BASE,eta,None,'CPI')
+    out = estimate(merged,BASE,eta,None,'CPI',available)
     if any(out[k].get('estimate') is None for k in ['lam','A2','chi']):
         raise ValueError('Incomplete calibration. Inspect dates and source data.')
     out['available_hours_per_day'] = available
-    out['labor_fraction'] = extra[BASE]['Labor_Fraction']
     results = folder/'calibration_output'
     results.mkdir(exist_ok=True)
     with (results/'extra_quarterly.csv').open('w',encoding='utf-8',newline='') as f:

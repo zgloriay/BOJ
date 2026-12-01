@@ -1,4 +1,5 @@
 """Historical calibration for Ryan's two-period BOJ model; see HISTORICAL.md."""
+import calendar
 import argparse
 import csv
 import io
@@ -58,7 +59,7 @@ def fit(points, transform):
                 (y-b*x)**2 for _,x,y in points)))
 
 
-def estimate(rows, base, eta, end, price):
+def estimate(rows, base, eta, end, price, available=16):
     if base not in rows or (end and base > end):
         raise ValueError('Reference quarter must exist and be within the estimation cutoff')
     ref = rows[base]
@@ -84,11 +85,17 @@ def estimate(rows, base, eta, end, price):
             if gross <= 0:
                 raise ValueError(f'Invalid gross real rate at {q}')
             inv.append((q,1/gross**2,k/y0))
-    c,l = [num(ref,s,True) for s in ('Real_Consumption','Labor_Fraction')]
-    if l is not None and l >= 1:
-        raise ValueError('Labor_Fraction must be strictly between zero and one')
-    if not math.isfinite(eta) or eta <= 1:
-        raise ValueError('eta must exceed one')
+    chi_cols = ('Hours_Worked','Cash_Earnings_Yen','Employees','Household_Consumption_Yen')
+    labor = []
+    for q in qs:
+        h,earn,n,cons = [num(rows[q],k,True) for k in chi_cols]
+        if None in (h,earn,n,cons):
+            continue
+        year,qn = map(int,q.split('Q'))
+        H = available * sum(calendar.monthrange(year,m)[1] for m in range(3*qn-2,3*qn+1))
+        if not math.isfinite(H) or not 0 < h < H or available > 24:
+            raise ValueError(f'Invalid available hours or work fraction at {q}')
+        labor.append((q,(cons/n)/(1-h/H),(earn/h)*H))
     def missing(cols):
         return [key for key in cols if not any(num(rows[q],key) is not None for q in qs)]
     return dict(reference=base, first=qs[0], last=qs[-1], quarters=len(qs),
@@ -97,8 +104,9 @@ def estimate(rows, base, eta, end, price):
                      'missing_at_reference':[k for k in ('Money_Stock',price) if num(ref,k) is None]},
                 A2={**fit(inv,lambda b:4*math.sqrt(b)), 'missing_series':missing(
                     ['Real_Investment','Expected_Inflation_QoQ_pct','BOJ_Policy_Rate_Proxy'])},
-                chi={'estimate':((eta-1)/eta)*(1/l-1)/(c/y0) if c and l else None,
-                     'missing_at_reference':[k for k in ('Real_Consumption','Labor_Fraction') if num(ref,k) is None]})
+                chi={**fit(labor,lambda b:b), 'method':'labor-leisure OLS through origin',
+                     'missing_series':missing(chi_cols)}, available_hours_per_day=available)
+
 
 
 if __name__ == '__main__':
@@ -107,8 +115,9 @@ if __name__ == '__main__':
     p.add_argument('--extra', type=Path)
     p.add_argument('--base', default='2026Q1', type=quarter)
     p.add_argument('--end', type=quarter)
-    p.add_argument('--eta', type=float, required=True)
+    p.add_argument('--eta', type=float, default=7, help='Legacy option; not used by OLS')
     p.add_argument('--price', choices=['CPI','GDP_Deflator'], default='GDP_Deflator')
+    p.add_argument('--hours',type=float,default=16)
     a = p.parse_args()
     rows = load(a.master)
     if a.extra:
@@ -116,4 +125,4 @@ if __name__ == '__main__':
             if q not in rows or set(extra) & set(rows[q]):
                 p.error(f'{q}: supplemental date outside master or duplicate column')
             rows[q].update(extra)
-    print(json.dumps(estimate(rows,a.base,a.eta,a.end,a.price),indent=2,allow_nan=False))
+    print(json.dumps(estimate(rows,a.base,a.eta,a.end,a.price,a.hours),indent=2,allow_nan=False))
