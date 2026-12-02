@@ -12,7 +12,6 @@ from estimate_history import estimate, load
 API = 'https://www.stat-search.boj.or.jp/api/v1/getDataCode?format=json&lang=en&'
 SOURCES = {
     'm2.json': API+'db=MD02&code=MAM1NAM2M2MO&startDate=200304&endDate=202606',
-    'tankan.json': API+'db=CO&code=TK99F0000204HCQ00000',
     'esri.csv': 'https://www.esri.cao.go.jp/jp/sna/data/data_list/sokuhou/files/2026/qe263/tables/gaku-jk2631.csv',
 }
 BASE = '2026Q1'
@@ -52,12 +51,13 @@ def build(folder, master, eta, available):
     for q,values in months.items():
         if q in extra and len(values)==3:
             extra[q]['Money_Stock'] = sum(values.values())/3
-    for date,val in series('tankan.json','TK99F0000204HCQ00000'):
-        y,q = divmod(int(date),100)
-        # Carry the previous survey into the next quarter; no future surveys.
-        key = f'{y+(q==4)}Q{q%4+1}'
-        if key in extra and val is not None:
-            extra[key]['Expected_Inflation_QoQ_pct'] = 100*((1+float(val)/100)**0.25-1)
+    inflation = load(Path(__file__).resolve().parent/'sources'/'Expected_Inflation_Quarterly.csv')
+    for q, row in inflation.items():
+        y, quarter = map(int, q.split('Q'))
+        key = f'{y+(quarter==4)}Q{quarter%4+1}'
+        if key in extra:
+            annual = float(row['Expected_Inflation_1Y'])
+            extra[key]['Expected_Inflation_QoQ_pct'] = 100*((1+annual/100)**0.25-1)
     with (src/'esri.csv').open(encoding='cp932',newline='') as f:
         table = list(csv.reader(f))
     headers = next(r for r in table if 'Private Non-Resi.Investment' in r)
